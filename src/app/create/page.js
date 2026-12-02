@@ -7,7 +7,7 @@ export const metadata = {
 };
 
 // Takes no inputs. Shows the page heading and the form inside a panel.
-// The form is a client component because it reacts to typing and saves from the browser.
+// The form is a client component because it reacts to typing. Saving happens in a server action (./actions.js).
 export default function CreateSalePage() {
   return (
     <main className={styles.page}>

@@ -7,8 +7,9 @@ import Link from "next/link";
 import styles from "./CreateSaleForm.module.css";
 import pageStyles from "@/styles/page.module.css";
 import buttonStyles from "@/styles/buttons.module.css";
-import { createClient } from "@/lib/supabase/client";
+import { createSale } from "@/app/create/actions";
 import { uniqueTags } from "@/lib/formatSale";
+import { parseList, validateSale } from "@/lib/saleForm";
 
 // Starting value for every field: all empty
 const emptyForm = {
@@ -24,64 +25,6 @@ const emptyForm = {
 
 // The order fields appear on the page. Used to jump to the first field with an error.
 const fieldOrder = ["title", "address", "date", "startTime", "endTime"];
-
-// Splits text into a clean list, e.g. "a, b,, c" -> ["a", "b", "c"].
-// Takes: the text and what separates the pieces ("," or a new line). Returns: an array of trimmed, non-empty strings.
-function parseList(text, separator) {
-  return text
-    .split(separator)
-    .map((value) => value.trim())
-    .filter(Boolean);
-}
-
-// Checks the required fields and the time order.
-// Takes: the form values. Returns: an object of error messages by field name (empty object = no errors).
-function validateSale(values) {
-  const errors = {};
-
-  if (!values.title.trim()) {
-    errors.title = "Title is required.";
-  }
-
-  if (!values.address.trim()) {
-    errors.address = "Address is required.";
-  }
-
-  if (!values.date) {
-    errors.date = "Date is required.";
-  }
-
-  if (!values.startTime) {
-    errors.startTime = "Start time is required.";
-  }
-
-  if (!values.endTime) {
-    errors.endTime = "End time is required.";
-  }
-
-  // Times are "HH:MM" strings, so comparing them as text works ("09:00" < "13:00")
-  if (values.startTime && values.endTime && values.endTime <= values.startTime) {
-    errors.endTime = "End time must be after start time.";
-  }
-
-  return errors;
-}
-
-// Turns the raw form text into a clean sale object, ready to save.
-// Takes: the form values. Returns: the sale with trimmed text, a tags array and an items array.
-function buildSaleDraft(values) {
-  return {
-    title: values.title.trim(),
-    address: values.address.trim(),
-    date: values.date,
-    startTime: values.startTime,
-    endTime: values.endTime,
-    description: values.description.trim(),
-    // Tags are lowercased and repeats removed, so "Clothes, clothes" saves as just ["clothes"]
-    tags: uniqueTags(parseList(values.tags, ",")),
-    items: parseList(values.items, "\n"),
-  };
-}
 
 // Builds the accessibility attributes that connect a field to its hint and error text,
 // so screen readers read them out when the field is focused.
@@ -100,7 +43,6 @@ function describe(name, hasHint, errors) {
 // The whole Create a sale form, grouped into three sections, plus the result message after saving.
 // Takes no inputs. Shows the form, and a success or error box after Save is pressed.
 export default function CreateSaleForm() {
-  const supabase = createClient();
   const [values, setValues] = useState(emptyForm);
   const [errors, setErrors] = useState({});
   const [saving, setSaving] = useState(false);
@@ -120,7 +62,7 @@ export default function CreateSaleForm() {
     }));
   }
 
-  // Runs when Save is pressed: checks the form, then saves the sale and its items.
+  // Runs when Save is pressed: checks the form, then sends it to the server action to save.
   async function handleSubmit(event) {
     event.preventDefault();
 
@@ -135,52 +77,25 @@ export default function CreateSaleForm() {
       return;
     }
 
-    const sale = buildSaleDraft(values);
     setSaving(true);
 
-    // BACKEND: save the sale to the `sales` table and get its new id back.
-    // Form names are camelCase (startTime); database columns are snake_case (start_time).
-    const { data: savedSale, error: saleError } = await supabase
-      .from("sales")
-      .insert({
-        title: sale.title,
-        address: sale.address,
-        sale_date: sale.date,
-        start_time: sale.startTime,
-        end_time: sale.endTime,
-        description: sale.description || null,
-        tags: sale.tags,
-      })
-      .select()
-      .single();
-
-    if (saleError) {
-      setSaving(false);
-      setStatus({ type: "error", text: "Could not save sale: " + saleError.message });
-      return;
-    }
-
-    // BACKEND: save each item to the `sale_items` table, linked to the new sale by its id
-    if (sale.items.length > 0) {
-      const { error: itemsError } = await supabase
-        .from("sale_items")
-        .insert(sale.items.map((name) => ({ sale_id: savedSale.id, name })));
-      if (itemsError) {
-        setSaving(false);
-        // The sale itself did save, so still offer the link to it
-        setStatus({
-          type: "error",
-          text: "Sale saved, but items failed: " + itemsError.message,
-          saleId: savedSale.id,
-        });
-        setValues(emptyForm);
-        return;
-      }
+    // Send the values to the server action, which checks them again and saves to Supabase.
+    // It returns { type, text, saleId?, fieldErrors? }, the same shape the result box shows.
+    let result;
+    try {
+      result = await createSale(values);
+    } catch {
+      // Only for the unexpected: lost connection, server crash, etc.
+      result = { type: "error", text: "Could not reach the server. Please try again." };
     }
 
     setSaving(false);
-    setStatus({ type: "success", text: "Your sale is live. Buyers can now find it on Browse.", saleId: savedSale.id });
-    setValues(emptyForm);
+    setStatus(result);
+    setErrors(result.fieldErrors ?? {});
+    // A saleId means the sale was saved (even if items failed), so clear the form like before
+    if (result.saleId) {
+      setValues(emptyForm);
+    }
   }
 
   return (
