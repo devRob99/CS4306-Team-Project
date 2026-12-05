@@ -2,7 +2,6 @@
 // using the Geoapify Geocoding API.
 // It is server-only because it uses our secret GEOAPIFY_API_KEY. The import below makes
 // the build fail if anyone imports this file into browser ('use client') code.
-// LATER: call this when a sale is created, so each sale can be shown on a map.
 
 import "server-only";
 
