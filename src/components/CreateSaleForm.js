@@ -92,6 +92,14 @@ export default function CreateSaleForm() {
     setSaving(false);
     setStatus(result);
     setErrors(result.fieldErrors ?? {});
+
+    // If the server flagged a field (e.g. an address it couldn't find), move the cursor there too
+    const serverErrors = result.fieldErrors ?? {};
+    const firstServerBad = fieldOrder.find((name) => serverErrors[name]);
+    if (firstServerBad) {
+      document.getElementById(firstServerBad)?.focus();
+    }
+
     // A saleId means the sale was saved (even if items failed), so clear the form like before
     if (result.saleId) {
       setValues(emptyForm);
