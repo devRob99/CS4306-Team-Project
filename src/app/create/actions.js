@@ -47,46 +47,31 @@ export async function createSale(values) {
 
     const supabase = await createClient();
 
-    // BACKEND: save the sale to the `sales` table and get its new id back.
-    // Form names are camelCase (startTime); database columns are snake_case (start_time).
-    const { data: savedSale, error: saleError } = await supabase
-        .from("sales")
-        .insert({
-            title: sale.title,
-            address: sale.address,
-            sale_date: sale.date,
-            start_time: sale.startTime,
-            end_time: sale.endTime,
-            description: sale.description || null,
-            tags: sale.tags,
-            //Coordinates from geocodeAddress, so the sale can be shown on map
-            latitude: coords.latitude,
-            longitude: coords.longitude,
-        })
-        .select()
-        .single();
+    // BACKEND: save the sale and its items in ONE database transaction.
+    // create_sale_with_items (supabase/functions.sql) rolls back both inserts
+    // if either fails, so a sale is never saved without its items.
+    const { data: saleId, error } = await supabase.rpc("create_sale_with_items", {
+        p_title: sale.title,
+        p_address: sale.address,
+        p_sale_date: sale.date,
+        p_start_time: sale.startTime,
+        p_end_time: sale.endTime,
+        p_description: sale.description || null,
+        p_tags: sale.tags,
+        p_latitude: coords.latitude,
+        p_longitude: coords.longitude,
+        p_items: sale.items,
+    });
 
-    if (saleError) {
-        return { type: "error", text: "Could not save sale: " + saleError.message };
-    }
-
-    // BACKEND: save each item to the `sale_items` table, linked to the new sale by its id
-    if (sale.items.length > 0) {
-        const { error: itemsError } = await supabase
-            .from("sale_items")
-            .insert(sale.items.map((name) => ({ sale_id: savedSale.id, name })));
-        if (itemsError) {
-            return {
-                type: "error",
-                text: "Sale saved, but items failed: " + itemsError.message,
-                saleId: savedSale.id,
-            };
-        }
+    if (error) {
+        return {
+            type: "error", text: "Could not save sale: " + error.message
+        };
     }
 
     return {
         type: "success",
         text: "Your sale is live. Buyers can now find it on Browse.",
-        saleId: savedSale.id,
+        saleId,
     };
 }
