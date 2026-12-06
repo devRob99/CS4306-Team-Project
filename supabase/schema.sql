@@ -11,10 +11,7 @@
 -- If you change a table in the dashboard, update this file in the same PR.
 --
 -- Not included: Row Level Security (RLS) policies, extra indexes, grants.
--- Tables are listed in dependency order: `sales` first, because
--- `sale_items.sale_id` references it.
-
-
+-- Database functions (e.g. create_sale_with_items) live in supabase/functions.sql.
 -- ---------------------------------------------------------------------------
 -- sales: one row per yard sale
 -- ---------------------------------------------------------------------------
