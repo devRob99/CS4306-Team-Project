@@ -8,12 +8,13 @@ import { useMemo, useState } from "react";
 import Link from "next/link";
 import pageStyles from "@/styles/page.module.css";
 import styles from "./RoutePlanner.module.css";
-import { formatShortDate, formatTimeRange, getDateBadge } from "@/lib/formatSale";
+import { formatShortDate, formatTime, formatTimeRange, getDateBadge } from "@/lib/formatSale";
+import { planDayRoute } from "@/lib/planRoute";
 
 // Sort rule for stops: earlier date first, then earlier start time on the same day.
+// groupByDay needs each day's sales next to each other. planDayRoute then picks the actual visiting order.
 // Takes: two sales. Returns: a negative number if `a` goes first, positive if `b` does, 0 if tied.
 // Dates ("2026-11-15") and times ("09:00:00") sort correctly as plain text.
-// BACKEND: LATER: replace this with the optimized route order from Roberto/Juan's algorithm.
 function compareStops(a, b) {
   const byDate = (a.sale_date || "").localeCompare(b.sale_date || "");
   if (byDate !== 0) return byDate;
@@ -37,18 +38,47 @@ function groupByDay(stops) {
   return groups;
 }
 
+// True if the sale has map coordinates, which planDayRoute needs to measure distances.
+// Takes: a sale. Returns: true or false.
+// Uses != null (not a truthy check) because 0 is a valid latitude or longitude.
+// != null catches both null (sale not geocoded) and undefined (column not selected).
+function hasCoordinates(sale) {
+  return sale.latitude != null && sale.longitude != null;
+}
+
 // Shows the list of sales to pick from and the stop list built from the picked ones.
 // Takes: `sales`, the array of sale rows loaded by the Route server page.
 export default function RoutePlanner({ sales }) {
   // The ids of the sales the buyer has ticked, in the order they ticked them
   const [selectedIds, setSelectedIds] = useState([]);
 
-  // The ticked sales, sorted into visiting order and grouped by day.
-  // useMemo only redoes this when the sales or the ticks change.
+  // The ticked sales grouped by day, with each day's stops put in route order by planDayRoute.
+  // Each day: { date, order, totalMiles, skipped: [{ sale, reason }] }.
+  // useMemo only redoes this when the sales or the ticks change. That matters because the
+  // exact search can try hundreds of thousands of orderings per day.
   const days = useMemo(() => {
     const chosen = new Set(selectedIds);
     const sorted = sales.filter((sale) => chosen.has(sale.id)).sort(compareStops);
-    return groupByDay(sorted);
+
+    return groupByDay(sorted).map((day) => {
+      // Sales without coordinates can't be measured, so they don't go into the algorithm
+      const mappable = day.stops.filter(hasCoordinates);
+      const unmappable = day.stops.filter((sale) => !hasCoordinates(sale));
+
+      // No start location yet, so the day begins at the first stop, when the earliest sale opens
+      const plan = planDayRoute(mappable);
+
+      return {
+        date: day.date,
+        order: plan.order,
+        totalMiles: plan.totalMiles,
+        // Every ticked sale lands either in the route or here, so nothing disappears silently
+        skipped: [
+          ...plan.skipped.map((sale) => ({ sale, reason: "Closes before you could get there" })),
+          ...unmappable.map((sale) => ({ sale, reason: "No map location for this address" })),
+        ],
+      };
+    });
   }, [sales, selectedIds]);
 
   // Ticks a sale if it isn't picked yet, or unticks it if it is.
@@ -130,38 +160,53 @@ export default function RoutePlanner({ sales }) {
         ) : (
           <>
             <p className={styles.summary}>
-              {count} stops{days.length > 1 ? ` over ${days.length} days` : ""}, in order of start time.
+              {count} stops{days.length > 1 ? ` over ${days.length} days` : ""}, in driving order.
             </p>
 
-            {/* LATER: show these stops as a path on a map once sales have coordinates */}
+            {/* LATER: show these stops as a path on a map */}
             {days.map((day) => (
               <div className={styles.day} key={day.date}>
-                <h3 className={styles.dayHeading}>{formatShortDate(day.date)}</h3>
-                <ol className={styles.ordered}>
-                  {day.stops.map((sale, index) => (
-                    <li className={styles.stop} key={sale.id}>
-                      {/* Number circle; the <ol> already tells screen readers the order */}
-                      <span className={pageStyles.stepNumber} aria-hidden="true">{index + 1}</span>
-                      <div className={styles.stopInfo}>
-                        <Link className={styles.stopTitle} href={`/sales/${sale.id}`}>
-                          {sale.title}
-                        </Link>
-                        <span className={styles.meta}>
-                          {formatTimeRange(sale.start_time, sale.end_time)}
-                        </span>
-                        <span className={styles.meta}>{sale.address}</span>
-                      </div>
-                      <button
-                        className={styles.remove}
-                        type="button"
-                        onClick={() => toggleSale(sale.id)}
-                        aria-label={`Remove ${sale.title} from your stops`}
-                      >
-                        ×
-                      </button>
-                    </li>
-                  ))}
-                </ol>
+                {/* Miles are straight-line distance between stops, so real driving will be a bit longer */}
+                <h3 className={styles.dayHeading}>
+                  {formatShortDate(day.date)} · {day.totalMiles.toFixed(1)} mi
+                </h3>
+
+                {/* Skip the list when every stop that day was skipped, so there's no empty <ol> */}
+                {day.order.length > 0 ? (
+                  <ol className={styles.ordered}>
+                    {day.order.map((sale, index) => (
+                      <li className={styles.stop} key={sale.id}>
+                        {/* Number circle; the <ol> already tells screen readers the order */}
+                        <span className={pageStyles.stepNumber} aria-hidden="true">{index + 1}</span>
+                        <div className={styles.stopInfo}>
+                          <Link className={styles.stopTitle} href={`/sales/${sale.id}`}>
+                            {sale.title}
+                          </Link>
+                          {/* Arriving before opening is fine: the route waits until it opens */}
+                          <span className={styles.meta}>
+                            Arrive {formatTime(sale.arrivalTime)} · Open {formatTimeRange(sale.start_time, sale.end_time)}
+                          </span>
+                          <span className={styles.meta}>{sale.address}</span>
+                        </div>
+                        <button
+                          className={styles.remove}
+                          type="button"
+                          onClick={() => toggleSale(sale.id)}
+                          aria-label={`Remove ${sale.title} from your stops`}
+                        >
+                          ×
+                        </button>
+                      </li>
+                    ))}
+                  </ol>
+                ) : null}
+
+                {/* Ticked sales that didn't fit, with the reason, so they don't vanish silently */}
+                {day.skipped.map(({ sale, reason }) => (
+                  <p className={styles.meta} key={sale.id}>
+                    Skipped {sale.title}: {reason}
+                  </p>
+                ))}
               </div>
             ))}
           </>
