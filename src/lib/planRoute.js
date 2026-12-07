@@ -72,16 +72,28 @@ function searchExact(stops, start, departAt, settings) {
             best = { route: [...route], miles };
         }
 
-        // Bound: even if every remaining stop fit, could this branch beat the best?
-        const maxPossibleStops = route.length + (stops.length - route.length);
+        // Work out the leg to every unvisited stop once, so the bound and the loop below share the results.
+        // legs[i] is null if stop i is already visited or can't be reached before it closes.
+        // Safe to compute up front: the loop only flips visited[i] temporarily and restores it before moving on.
+        const legs = stops.map((stop, i) => (visited[i] ? null : travelTo(from, stop, time, settings)));
+
+        // Bound: an upper limit on how many stops any route in this branch can reach. It must never be too low,
+        // or we'd prune the best route. A stop we can't reach now stays unreachable for the rest of this route:
+        // time only moves forward (driving, waiting and browsing all add time), and by the triangle inequality
+        // a detour through other stops is never shorter than driving straight there.
+        // So only stops reachable right now can still be added.
+        const reachableCount = legs.filter((leg) => leg !== null).length;
+        const maxPossibleStops = route.length + reachableCount;
         if (maxPossibleStops < best.route.length) return;
+        // Same stop count as the best at most, so we can only win on miles. Miles only grow as we add legs, so if
+        // we're already at or past best.miles, nothing in this branch can win.
         if (maxPossibleStops === best.route.length && miles >= best.miles) return;
 
         for (let i = 0; i < stops.length; i++) {
-            if (visited[i]) continue;
-
-            const leg = travelTo(from, stops[i], time, settings);
-            if (leg === null) continue; // Time-window prune: this stop (and every route through it from here) is impossible.
+            // Reuse the leg computed above. null covers both "already visited" and the time-window prune
+            // (this stop, and every route through it from here, is impossible).
+            const leg = legs[i];
+            if (leg === null) continue;
 
             // Choose
             visited[i] = true;
