@@ -194,6 +194,20 @@
   text-transform: uppercase;
 }
 
+/* "Open in Google Maps" link under each day's stops, styled like the Details link */
+.mapsLink {
+  justify-self: start;
+  color: var(--color-accent-strong);
+  font-size: 0.9rem;
+  font-weight: 700;
+  text-decoration: none;
+}
+
+.mapsLink:hover,
+.mapsLink:focus-visible {
+  text-decoration: underline;
+}
+
 /* Numbered stops for one day */
 .ordered {
   display: grid;
