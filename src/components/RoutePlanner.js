@@ -81,8 +81,9 @@ export default function RoutePlanner({ sales }) {
         order: plan.order,
         totalMiles: plan.totalMiles,
         // Google Maps driving links through the stops in our order. More than one if the day is too long for one link.
-        // No origin is needed for `location`: with no origin, Google starts from the phone's current location
-        directionsUrls: buildDirectionsUrls(plan.order),
+        // The first link starts at `location`, like the plan, so desktop browsers don't leave the start blank.
+        // Without a location (null), no origin is set and Google picks the start
+        directionsUrls: buildDirectionsUrls(plan.order, location),
         // Every ticked sale lands either in the route or here, so nothing disappears silently
         skipped: [
           ...plan.skipped.map((sale) => ({ sale, reason: "Closes before you could get there" })),
