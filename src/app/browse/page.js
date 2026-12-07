@@ -15,10 +15,11 @@ export const metadata = {
 export default async function BrowseSalesPage() {
   const supabase = await createClient();
 
-  // BACKEND: reads the `sales` table, earliest sale date first
+  // BACKEND: reads the `sales` table, earliest sale date first.
+  // latitude/longitude power "Sort by distance from me" in BrowseSalesList. They're null for sales that couldn't be geocoded.
   const { data: sales, error } = await supabase
     .from("sales")
-    .select("id, title, address, sale_date, start_time, end_time, tags")
+    .select("id, title, address, sale_date, start_time, end_time, tags, latitude, longitude")
     .order("sale_date", { ascending: true });
 
   return (
