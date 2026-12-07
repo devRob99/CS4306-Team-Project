@@ -7,10 +7,12 @@
 import { useMemo, useState } from "react";
 import Link from "next/link";
 import pageStyles from "@/styles/page.module.css";
+import buttonStyles from "@/styles/buttons.module.css";
 import styles from "./RoutePlanner.module.css";
 import { formatShortDate, formatTime, formatTimeRange, getDateBadge } from "@/lib/formatSale";
 import { planDayRoute } from "@/lib/planRoute";
 import { buildDirectionsUrls } from "@/lib/mapsLink";
+import { useLocation } from "./LocationProvider";
 
 // Sort rule for stops: earlier date first, then earlier start time on the same day.
 // groupByDay needs each day's sales next to each other. planDayRoute then picks the actual visiting order.
@@ -53,9 +55,13 @@ export default function RoutePlanner({ sales }) {
   // The ids of the sales the buyer has ticked, in the order they ticked them
   const [selectedIds, setSelectedIds] = useState([]);
 
+  // The buyer's location, shared with the Browse page through LocationProvider.
+  // `location` is { latitude, longitude } or null. When set, every day's route starts from it.
+  const { location, status: locationStatus, requestLocation, clearLocation } = useLocation();
+
   // The ticked sales grouped by day, with each day's stops put in route order by planDayRoute.
   // Each day: { date, order, totalMiles, directionsUrls, skipped: [{ sale, reason }] }.
-  // useMemo only redoes this when the sales or the ticks change. That matters because the
+  // useMemo only redoes this when the sales, the ticks or the location change. That matters because the
   // exact search can try hundreds of thousands of orderings per day.
   const days = useMemo(() => {
     const chosen = new Set(selectedIds);
@@ -66,14 +72,16 @@ export default function RoutePlanner({ sales }) {
       const mappable = day.stops.filter(hasCoordinates);
       const unmappable = day.stops.filter((sale) => !hasCoordinates(sale));
 
-      // No start location yet, so the day begins at the first stop, when the earliest sale opens
-      const plan = planDayRoute(mappable);
+      // With a location, each day starts there, so the drive to the first stop counts in the miles and times.
+      // Without one (start is null), the day begins at the first stop, when the earliest sale opens
+      const plan = planDayRoute(mappable, { start: location });
 
       return {
         date: day.date,
         order: plan.order,
         totalMiles: plan.totalMiles,
-        // Google Maps driving links through the stops in our order. More than one if the day is too long for one link
+        // Google Maps driving links through the stops in our order. More than one if the day is too long for one link.
+        // No origin is needed for `location`: with no origin, Google starts from the phone's current location
         directionsUrls: buildDirectionsUrls(plan.order),
         // Every ticked sale lands either in the route or here, so nothing disappears silently
         skipped: [
@@ -82,7 +90,7 @@ export default function RoutePlanner({ sales }) {
         ],
       };
     });
-  }, [sales, selectedIds]);
+  }, [sales, selectedIds, location]);
 
   // Ticks a sale if it isn't picked yet, or unticks it if it is.
   // Takes: the sale's id. Used by the checkboxes and the × buttons in the stop list.
@@ -94,12 +102,32 @@ export default function RoutePlanner({ sales }) {
 
   const count = selectedIds.length;
 
+  // A route covers one day, so after the first tick the picker only offers sales on that same date.
+  // Every ticked sale shares that date, so the first one is enough. null means nothing is ticked yet.
+  // Unticking everything (or "Clear all") sets this back to null and every date shows again.
+  const pickedDate = count > 0 ? sales.find((sale) => sale.id === selectedIds[0])?.sale_date ?? null : null;
+  const pickable = pickedDate ? sales.filter((sale) => sale.sale_date === pickedDate) : sales;
+
+  // Friendly line when asking for the location didn't work. null means show nothing.
+  const locationMessages = {
+    denied:
+      "No problem! Routes start at your first stop. To start from where you are, allow location access for this site in your browser settings.",
+    error: "We couldn't find your location, so routes start at your first stop. Please try again.",
+  };
+  const locationMessage = locationMessages[locationStatus] ?? null;
+
   return (
     <div className={styles.layout}>
       <section aria-labelledby="pick-heading">
         <h2 className={pageStyles.heading} id="pick-heading">Pick sales</h2>
+        {/* Explains why other dates disappeared and how to get them back */}
+        {pickedDate ? (
+          <p className={styles.meta} role="status">
+            Showing sales on {formatShortDate(pickedDate)} only. Untick them all, or use Clear all, to pick another day.
+          </p>
+        ) : null}
         <ul className={styles.pickList}>
-          {sales.map((sale) => {
+          {pickable.map((sale) => {
             const checked = selectedIds.includes(sale.id);
             const badge = getDateBadge(sale.sale_date);
             return (
@@ -150,6 +178,39 @@ export default function RoutePlanner({ sales }) {
             </button>
           ) : null}
         </div>
+
+        {/* Where each day's route starts. The browser only asks for location after the button click */}
+        {location ? (
+          <p className={styles.meta}>
+            Starting from your current location ·{" "}
+            <button
+              className={styles.clearAll}
+              type="button"
+              onClick={clearLocation}
+              aria-label="Stop starting routes from your current location"
+            >
+              Remove
+            </button>
+          </p>
+        ) : (
+          <div>
+            <button
+              className={`${buttonStyles.button} ${buttonStyles.secondary}`}
+              type="button"
+              onClick={requestLocation}
+              // Disabled while waiting so a second click can't start a second request
+              disabled={locationStatus === "locating"}
+            >
+              {locationStatus === "locating" ? "Finding your location…" : "Add current location"}
+            </button>
+            {/* role="status" makes screen readers announce the message when it appears */}
+            {locationMessage ? (
+              <p className={pageStyles.meta} role="status">
+                {locationMessage}
+              </p>
+            ) : null}
+          </div>
+        )}
 
         {count < 2 ? (
           <div className={styles.stopsEmpty}>

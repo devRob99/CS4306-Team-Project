@@ -10,6 +10,7 @@ import styles from "./BrowseSalesList.module.css";
 import SaleCard from "./SaleCard";
 import { formatSaleDate, uniqueTags } from "@/lib/formatSale";
 import { distanceInMiles } from "@/lib/distance";
+import { useLocation } from "./LocationProvider";
 
 // True when a sale has map coordinates. Sales whose address couldn't be geocoded have null ones.
 // Uses != null (not a truthy check) because 0 is a valid latitude or longitude.
@@ -26,12 +27,11 @@ export default function BrowseSalesList({ sales }) {
   const [date, setDate] = useState("");
   const [tag, setTag] = useState("");
 
-  // The user's location for "Sort by distance from me", as { latitude, longitude }.
-  // null means we don't have it (not asked yet, or it failed), so the list keeps its normal order.
-  const [origin, setOrigin] = useState(null);
-  // Where the location request is: "idle", "locating", "ready", "denied" or "error".
-  // Drives the button text and the friendly message under the filter bar.
-  const [locationStatus, setLocationStatus] = useState("idle");
+  // The buyer's location, shared with the Route page through LocationProvider.
+  // `origin` is { latitude, longitude }, or null if we don't have it (not asked yet, or it failed).
+  // `locationStatus` is "idle", "locating", "ready", "denied" or "error" and drives the button text
+  // and the friendly message under the filter bar.
+  const { location: origin, status: locationStatus, requestLocation } = useLocation();
 
   // Every tag used by any sale, without repeats and in A-Z order, for the Tag dropdown.
   // useMemo only recalculates this when `sales` changes, not on every keystroke.
@@ -69,21 +69,39 @@ export default function BrowseSalesList({ sales }) {
     // No location: keep the normal (earliest date first) order from the server
     if (!origin) return items;
 
-    // Nearest first. Sales without coordinates go last, since we can't tell how far they are.
-    // sort() is stable, so sales at the same distance (or both unknown) keep their date order.
+    // Dates stay chronological; within one date, nearest first. Sales without coordinates go last
+    // in their day, since we can't tell how far they are. sort() is stable, so ties keep the server order.
     // `items` is a new array, so sorting it never reorders the `sales` prop.
     return items.sort((a, b) => {
+      const byDate = (a.sale.sale_date || "").localeCompare(b.sale.sale_date || "");
+      if (byDate !== 0) return byDate;
       if (a.distance === null) return b.distance === null ? 0 : 1;
       if (b.distance === null) return -1;
       return a.distance - b.distance;
     });
   }, [filtered, origin]);
 
+  // `visible` split into one group per date, for the per-day sections shown when we have a location.
+  // Returns: [{ date: "2026-11-15", items: [{ sale, distance }, ...] }, ...] in date order.
+  // `visible` is sorted by date, so each day's sales sit next to each other.
+  const days = useMemo(() => {
+    const groups = [];
+    visible.forEach((item) => {
+      const last = groups[groups.length - 1];
+      if (last && last.date === item.sale.sale_date) {
+        last.items.push(item);
+      } else {
+        groups.push({ date: item.sale.sale_date, items: [item] });
+      }
+    });
+    return groups;
+  }, [visible]);
+
   const filtersActive = Boolean(query.trim() || date || tag);
 
   // Friendly line under the distance button for each location status. null means show nothing.
   const locationMessages = {
-    ready: "Sorted nearest first. Sales without a map location are listed last.",
+    ready: "Grouped by day, nearest first within each day. Sales without a map location are listed last in their day.",
     denied:
       "No problem! Sales stay in date order. To sort by distance, allow location access for this site in your browser settings.",
     error: "We couldn't find your location, so sales stay in date order. Please try again.",
@@ -95,38 +113,6 @@ export default function BrowseSalesList({ sales }) {
     setQuery("");
     setDate("");
     setTag("");
-  }
-
-  // Runs when the user clicks "Sort by distance from me". Asks the browser for the user's location
-  // (the browser shows its own permission prompt the first time). Only called from a click, never
-  // on page load, so the user knows why they're being asked.
-  function sortByDistance() {
-    // Very old browsers, or pages served over plain HTTP, don't offer geolocation at all
-    if (!("geolocation" in navigator)) {
-      setLocationStatus("error");
-      return;
-    }
-
-    setLocationStatus("locating");
-    navigator.geolocation.getCurrentPosition(
-      // Success: keep only the two numbers distanceInMiles needs
-      (position) => {
-        setOrigin({
-          latitude: position.coords.latitude,
-          longitude: position.coords.longitude,
-        });
-        setLocationStatus("ready");
-      },
-      // Failure: drop any old location so the list goes back to its normal order.
-      // PERMISSION_DENIED gets its own message because the fix (allow location) is different.
-      (error) => {
-        setOrigin(null);
-        setLocationStatus(error.code === error.PERMISSION_DENIED ? "denied" : "error");
-      },
-      // City-block accuracy is plenty for yard sales, so skip GPS (faster, less battery).
-      // Give up after 10 seconds, and reuse a location from the last 5 minutes if the browser has one.
-      { enableHighAccuracy: false, timeout: 10000, maximumAge: 300000 },
-    );
   }
 
   return (
@@ -169,17 +155,20 @@ export default function BrowseSalesList({ sales }) {
         </label>
       </div>
 
-      {/* Sort by distance: the browser only asks for location after this click, never on page load */}
+      {/* Sort by distance. Hidden once we have a location (from this page or the Route page), because
+          the list is already sorted then. The browser only asks after this click, never on page load */}
       <div>
-        <button
-          className={`${buttonStyles.button} ${buttonStyles.primary}`}
-          type="button"
-          onClick={sortByDistance}
-          // Disabled while waiting so a second click can't start a second request
-          disabled={locationStatus === "locating"}
-        >
-          {locationStatus === "locating" ? "Finding your location…" : "Sort by distance from me"}
-        </button>
+        {origin ? null : (
+          <button
+            className={`${buttonStyles.button} ${buttonStyles.primary}`}
+            type="button"
+            onClick={requestLocation}
+            // Disabled while waiting so a second click can't start a second request
+            disabled={locationStatus === "locating"}
+          >
+            {locationStatus === "locating" ? "Finding your location…" : "Sort by distance from me"}
+          </button>
+        )}
         {/* role="status" makes screen readers announce the message when it appears */}
         <p className={pageStyles.meta} role="status">
           {locationMessage}
@@ -247,14 +236,32 @@ export default function BrowseSalesList({ sales }) {
           </div>
         </div>
       ) : (
-        <ul className={styles.grid}>
-          {/* `visible` is the filtered list, sorted nearest first once we have the user's location */}
-          {visible.map(({ sale, distance }) => (
-            <li key={sale.id}>
-              <SaleCard sale={sale} distance={distance} />
-            </li>
-          ))}
-        </ul>
+        origin ? (
+          // With a location: one spaced-out section per date, each sorted nearest first
+          days.map((day) => (
+            <section className={pageStyles.section} key={day.date} aria-labelledby={`day-${day.date}`}>
+              <h2 className={pageStyles.heading} id={`day-${day.date}`}>
+                {formatSaleDate(day.date)}
+              </h2>
+              <ul className={styles.grid}>
+                {day.items.map(({ sale, distance }) => (
+                  <li key={sale.id}>
+                    <SaleCard sale={sale} distance={distance} />
+                  </li>
+                ))}
+              </ul>
+            </section>
+          ))
+        ) : (
+          // No location: one list in date order, as the server sent it
+          <ul className={styles.grid}>
+            {visible.map(({ sale, distance }) => (
+              <li key={sale.id}>
+                <SaleCard sale={sale} distance={distance} />
+              </li>
+            ))}
+          </ul>
+        )
       )}
     </div>
   );

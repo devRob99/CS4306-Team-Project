@@ -1,6 +1,7 @@
 import { DM_Sans, Inter } from "next/font/google";
 import "./globals.css";
 import AppHeader from "@/components/AppHeader";
+import LocationProvider from "@/components/LocationProvider";
 
 // Load the site fonts. Each one creates a CSS variable, and globals.css decides
 // where each font is used (--font-heading and --font-body).
@@ -20,13 +21,18 @@ export const metadata = {
 };
 
 // Wraps every page. Takes the current page as `children` and shows it below the header.
+// This stays a server component. It can still render the client LocationProvider: the pages
+// arrive as `children` that are already rendered, so they don't turn into client code.
 export default function RootLayout({ children }) {
   return (
     // The font classes go on <html> so the font variables work on every page.
     <html lang="en" className={`${dmSans.variable} ${inter.variable}`}>
       <body>
-        <AppHeader />
-        {children}
+        {/* Shares the buyer's location between Browse and Route (and any page added later) */}
+        <LocationProvider>
+          <AppHeader />
+          {children}
+        </LocationProvider>
       </body>
     </html>
   );
