@@ -7,8 +7,9 @@ import { formatTimeRange, getDateBadge, uniqueTags } from "@/lib/formatSale";
 
 // Shows one sale: a date badge, the title (links to the detail page), address, times and tags.
 // Takes: `sale`, one row from the Supabase `sales` table
-// (id, title, address, sale_date, start_time, end_time, tags).
-export default function SaleCard({ sale }) {
+// (id, title, address, sale_date, start_time, end_time, tags, latitude, longitude),
+// and optional `distance`, miles from the user (null or missing when unknown, so nothing shows).
+export default function SaleCard({ sale, distance = null }) {
   const badge = getDateBadge(sale.sale_date);
   const timeRange = formatTimeRange(sale.start_time, sale.end_time);
   // Each tag once, even if the sale was saved with repeats (also keeps React's keys unique)
@@ -34,6 +35,8 @@ export default function SaleCard({ sale }) {
         </h2>
 
         <p className={styles.meta}>{sale.address}</p>
+        {/* != null (not a truthy check) so a sale 0.0 miles away still shows its distance */}
+        {distance != null ? <p className={styles.meta}>{distance.toFixed(1)} mi</p> : null}
         {timeRange ? <p className={styles.meta}>{timeRange}</p> : null}
 
         {/* Tag pills reuse the shared .tags/.tag styles so they match the detail page */}
