@@ -10,6 +10,7 @@ import pageStyles from "@/styles/page.module.css";
 import styles from "./RoutePlanner.module.css";
 import { formatShortDate, formatTime, formatTimeRange, getDateBadge } from "@/lib/formatSale";
 import { planDayRoute } from "@/lib/planRoute";
+import { buildDirectionsUrls } from "@/lib/mapsLink";
 
 // Sort rule for stops: earlier date first, then earlier start time on the same day.
 // groupByDay needs each day's sales next to each other. planDayRoute then picks the actual visiting order.
@@ -53,7 +54,7 @@ export default function RoutePlanner({ sales }) {
   const [selectedIds, setSelectedIds] = useState([]);
 
   // The ticked sales grouped by day, with each day's stops put in route order by planDayRoute.
-  // Each day: { date, order, totalMiles, skipped: [{ sale, reason }] }.
+  // Each day: { date, order, totalMiles, directionsUrls, skipped: [{ sale, reason }] }.
   // useMemo only redoes this when the sales or the ticks change. That matters because the
   // exact search can try hundreds of thousands of orderings per day.
   const days = useMemo(() => {
@@ -72,6 +73,8 @@ export default function RoutePlanner({ sales }) {
         date: day.date,
         order: plan.order,
         totalMiles: plan.totalMiles,
+        // Google Maps driving links through the stops in our order. More than one if the day is too long for one link
+        directionsUrls: buildDirectionsUrls(plan.order),
         // Every ticked sale lands either in the route or here, so nothing disappears silently
         skipped: [
           ...plan.skipped.map((sale) => ({ sale, reason: "Closes before you could get there" })),
@@ -200,6 +203,21 @@ export default function RoutePlanner({ sales }) {
                     ))}
                   </ol>
                 ) : null}
+
+                {/* Opens turn-by-turn directions in the Maps app (phone) or a new tab (computer).
+                    A plain <a>, not <Link>, because it leaves our site */}
+                {day.directionsUrls.map((url, index) => (
+                  <a
+                    className={styles.mapsLink}
+                    href={url}
+                    key={url}
+                    target="_blank"
+                    rel="noopener noreferrer"
+                  >
+                    Open in Google Maps
+                    {day.directionsUrls.length > 1 ? ` (part ${index + 1} of ${day.directionsUrls.length})` : ""} ↗
+                  </a>
+                ))}
 
                 {/* Ticked sales that didn't fit, with the reason, so they don't vanish silently */}
                 {day.skipped.map(({ sale, reason }) => (
