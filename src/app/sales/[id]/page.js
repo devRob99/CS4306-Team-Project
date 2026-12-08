@@ -5,6 +5,7 @@ import { notFound } from "next/navigation";
 import styles from "@/styles/page.module.css";
 import { createClient } from "@/lib/supabase/server";
 import { formatSaleDate, formatTimeRange, uniqueTags } from "@/lib/formatSale";
+import DirectionsLink from "@/components/DirectionsLink";
 
 export const metadata = {
   title: "Sale details | Yard Sail",
@@ -81,7 +82,13 @@ export default async function SaleDetailPage({ params }) {
             </div>
           </dl>
 
-          {/* LATER: show this sale on a small map once the backend fills in latitude/longitude */}
+          {/* The sale's address and coordinates move from this server page into the client component as props,
+              because only the browser knows the buyer's location */}
+          <div className={styles.actions}>
+            <DirectionsLink address={sale.address} latitude={sale.latitude} longitude={sale.longitude} />
+          </div>
+
+          {/* LATER: show this sale on a small map once the team picks a map library (coordinates are ready) */}
 
           {sale.description ? (
             <div>

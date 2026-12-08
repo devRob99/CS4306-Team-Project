@@ -133,14 +133,14 @@ Ordered by value for the demo. Each phase is small and can be tested on its own.
 3. Small count in the nav, e.g. "Route (3)"
 4. Route page reads the same saved picks
 
-### Phase D: Make the Route page's new info clear
+### Phase D: Make the Route page's new info clear ✅
 
-**Why:** `planDayRoute` (#20) now gives arrival times, wait times and "Leave by", but some of it can confuse buyers. (The old ideas here, catching sales you can't reach in time, are now handled by the planner's `skipped` list.)
+**Why:** `planDayRoute` (#20) now gives arrival times, wait times and "Leave by", but some of it could confuse buyers. (The old ideas here, catching sales you can't reach in time, are now handled by the planner's `skipped` list.)
 
-1. Better skip reasons: "Already over today" when a sale's end time has passed, instead of always "Closes before you could get there"
-2. Show when the plan was made with an "Update times" button. The plan's start time (`plannedAt` in `RoutePlanner.js`) only changes when picks change, so a tab left open shows an old "Leave by"
-3. Without a location, show "Add your location to see when to leave" where "Leave by" would be
-4. Use the same wording on every stop ("Open 8:00 AM – 2:00 PM" vs "opens 8:00 AM")
+1. ✅ Better skip reasons: "Already over today" when a sale today has ended, otherwise "Can't reach it before it closes" (`getSkipReason` in `RoutePlanner.js`)
+2. ✅ "Times planned at 7:02 AM · Update times" for today's routes, so a tab left open can refresh its times (`plannedAt` only changes when picks change)
+3. ✅ Without a location, "Add your current location above to see when to leave" shows where "Leave by" would be
+4. ✅ Same wording on every stop: "Arrive … · Open … – …", plus "· N min wait" when arriving early
 
 ### Phase E: Better Browse
 
