@@ -1,10 +1,11 @@
 // The stop picker on the /route page ("Plan your stops"). Buyers tick the sales they want
 // to visit, and the stop list shows them in order, grouped by day.
+// The picks themselves live in RouteProvider.js, so they're kept after a refresh and shared with other pages.
 // "use client" is needed because ticking boxes changes what's on screen. The server page
 // (src/app/route/page.js) loads the sales and passes them in.
 "use client";
 
-import { useMemo, useState } from "react";
+import { useEffect, useMemo, useState } from "react";
 import Link from "next/link";
 import pageStyles from "@/styles/page.module.css";
 import buttonStyles from "@/styles/buttons.module.css";
@@ -13,6 +14,7 @@ import { formatShortDate, formatTime, formatTimeRange, getDateBadge, getTodayStr
 import { planDayRoute } from "@/lib/planRoute";
 import { buildDirectionsUrls } from "@/lib/mapsLink";
 import { useLocation } from "./LocationProvider";
+import { useRoute } from "./RouteProvider";
 
 // Sort rule for stops: earlier date first, then earlier start time on the same day.
 // groupByDay needs each day's sales next to each other. planDayRoute then picks the actual visiting order.
@@ -71,13 +73,31 @@ function getSkipReason(sale, isToday, plannedTime) {
 // Shows the list of sales to pick from and the stop list built from the picked ones.
 // Takes: `sales`, the array of sale rows loaded by the Route server page.
 export default function RoutePlanner({ sales }) {
-  // The ids of the sales the buyer has ticked, in the order they ticked them
-  const [selectedIds, setSelectedIds] = useState([]);
+  // The buyer's picks, shared with other pages and saved in the browser by RouteProvider: [{ id, date }, ...]
+  const { picks, toggleSale, clearPicks } = useRoute();
 
-  // When the picks last changed: { date: "YYYY-MM-DD", time: "HH:MM:SS" }, or null before the first pick.
+  // The ids of the picked sales, in the order they were picked, keeping only ones in `sales`.
+  // A saved pick can point at a sale that's no longer in the list (deleted, or over since it was saved),
+  // and it must not count as a stop. useMemo keeps the same array between renders, so the
+  // expensive `days` calculation below doesn't rerun on every render.
+  const selectedIds = useMemo(() => {
+    const loadedIds = new Set(sales.map((sale) => sale.id));
+    return picks.map((pick) => pick.id).filter((id) => loadedIds.has(id));
+  }, [picks, sales]);
+
+  // When the plan was last made: { date: "YYYY-MM-DD", time: "HH:MM:SS" }, or null until the page opens.
   // A route for today can't start before this moment. Kept in state (not read during render) so the plan
-  // only changes when the buyer changes their picks, not on every re-render.
+  // only changes when the buyer changes their picks or clicks "Update times", not on every re-render.
   const [plannedAt, setPlannedAt] = useState(null);
+
+  // When the page opens, plan from "now". Picks can be saved from an earlier visit (even yesterday),
+  // so without this a route for today could start before the buyer even opened the page.
+  // It runs in useEffect because the server's clock and time zone can differ from the buyer's.
+  useEffect(() => {
+    // Setting "now" once after the page loads is the one-time sync this rule warns about
+    // eslint-disable-next-line react-hooks/set-state-in-effect
+    setPlannedAt({ date: getTodayString(), time: getCurrentTimeString() });
+  }, []);
 
   // The buyer's location, shared with the Browse page through LocationProvider.
   // `location` is { latitude, longitude } or null. When set, every day's route starts from it.
@@ -131,18 +151,16 @@ export default function RoutePlanner({ sales }) {
     setPlannedAt({ date: getTodayString(), time: getCurrentTimeString() });
   }
 
-  // Ticks a sale if it isn't picked yet, or unticks it if it is.
-  // Takes: the sale's id. Used by the checkboxes and the × buttons in the stop list.
-  function toggleSale(id) {
-    setSelectedIds((current) =>
-      current.includes(id) ? current.filter((value) => value !== id) : [...current, id]
-    );
+  // Ticks a sale if it isn't picked yet, or unticks it if it is (RouteProvider saves the change).
+  // Takes: the sale (RouteProvider needs its id and date). Used by the checkboxes and the × buttons.
+  function toggleStop(sale) {
+    toggleSale(sale);
     markPlannedNow();
   }
 
   // Unticks every sale. Used by the Clear all button.
   function clearAll() {
-    setSelectedIds([]);
+    clearPicks();
     markPlannedNow();
   }
 
@@ -192,7 +210,7 @@ export default function RoutePlanner({ sales }) {
                     className={styles.checkbox}
                     type="checkbox"
                     checked={checked}
-                    onChange={() => toggleSale(sale.id)}
+                    onChange={() => toggleStop(sale)}
                   />
                   {badge ? (
                     <span className={styles.badge} aria-hidden="true">
@@ -326,7 +344,7 @@ export default function RoutePlanner({ sales }) {
                         <button
                           className={styles.remove}
                           type="button"
-                          onClick={() => toggleSale(sale.id)}
+                          onClick={() => toggleStop(sale)}
                           aria-label={`Remove ${sale.title} from your stops`}
                         >
                           ×

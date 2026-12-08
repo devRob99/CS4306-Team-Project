@@ -115,13 +115,13 @@ Ordered by value for the demo. Each phase is small and can be tested on its own.
 3. `generateMetadata` on `/sales/[id]` so the tab shows the sale's title (also helps when sharing links)
 4. Login page: replace the "static prototype" wording with a friendly "Accounts are coming soon" message
 
-### Phase B: "Get directions" on the detail page
+### Phase B: "Get directions" on the detail page ✅
 
-**Why:** It's the most common thing a buyer wants from a sale page. The Route page part is already done by backend (#15, #19), so the hard work exists.
+**Why:** It's the most common thing a buyer wants from a sale page. The Route page part was already done by backend (#15, #19), so the hard work existed.
 
 1. ✅ Route page: "Open in Google Maps" for each day, starting at the buyer's location (done in #15, #19)
-2. Detail page: "Get directions ↗" link built with `buildDirectionsUrls([sale], location)` from `src/lib/mapsLink.js`
-3. If the sale has no coordinates, fall back to the address: `https://www.google.com/maps/dir/?api=1&destination=<address>`
+2. ✅ Detail page: "Get directions ↗" (`src/components/DirectionsLink.js`), built with `buildDirectionsUrls([sale], location)` from `src/lib/mapsLink.js`
+3. ✅ If the sale has no coordinates, it falls back to the address: `https://www.google.com/maps/dir/?api=1&destination=<address>`
 4. No API key, no new dependency, it's just a link
 
 ### Phase C: Add to route from anywhere

@@ -6,6 +6,7 @@ import styles from "@/styles/page.module.css";
 import { createClient } from "@/lib/supabase/server";
 import { formatSaleDate, formatTimeRange, uniqueTags } from "@/lib/formatSale";
 import DirectionsLink from "@/components/DirectionsLink";
+import AddToRouteButton from "@/components/AddToRouteButton";
 
 export const metadata = {
   title: "Sale details | Yard Sail",
@@ -82,9 +83,10 @@ export default async function SaleDetailPage({ params }) {
             </div>
           </dl>
 
-          {/* The sale's address and coordinates move from this server page into the client component as props,
-              because only the browser knows the buyer's location */}
+          {/* The sale's details move from this server page into the client components as props,
+              because only the browser knows the buyer's location and route picks */}
           <div className={styles.actions}>
+            <AddToRouteButton saleId={sale.id} saleDate={sale.sale_date} />
             <DirectionsLink address={sale.address} latitude={sale.latitude} longitude={sale.longitude} />
           </div>
 

@@ -1,6 +1,7 @@
-// Card for one sale on the Browse page. BrowseSalesList.js shows one of these for each sale.
+// Card for one sale on the Browse and Home pages. BrowseSalesList.js and src/app/page.js show one per sale.
 
 import Link from "next/link";
+import AddToRouteButton from "./AddToRouteButton";
 import pageStyles from "@/styles/page.module.css";
 import styles from "./SaleCard.module.css";
 import { formatTimeRange, getDateBadge, uniqueTags } from "@/lib/formatSale";
@@ -49,6 +50,11 @@ export default function SaleCard({ sale, distance = null }) {
             ))}
           </div>
         ) : null}
+
+        {/* This card can stay a server component: the button is a small client component inside it */}
+        <div className={styles.actions}>
+          <AddToRouteButton saleId={sale.id} saleDate={sale.sale_date} />
+        </div>
       </div>
     </article>
   );

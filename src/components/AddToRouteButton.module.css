@@ -1,0 +1,20 @@
+/* Styles for AddToRouteButton.js. The shape comes from .button in buttons.module.css; these add the two extra looks */
+
+/* "Route is for …" (disabled): plain outline, so it doesn't look like a main action */
+.addButton {
+  border-color: var(--color-border);
+  background: var(--color-surface);
+  color: var(--color-text-muted);
+}
+
+/* "✓ In your route": sage outline on off-white, so it reads as "done" */
+.picked {
+  border-color: var(--color-button);
+  background: var(--color-surface);
+  color: var(--color-primary);
+}
+
+.picked:hover {
+  border-color: var(--color-button-hover);
+  background: var(--color-background);
+}

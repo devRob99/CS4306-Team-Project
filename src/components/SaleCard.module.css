@@ -77,3 +77,13 @@
   line-height: 1.5;
   overflow-wrap: anywhere;
 }
+
+/* Row under the details that holds the "Add to route" button */
+.actions {
+  margin-top: var(--space-3);
+}
+
+/* Past sales get no button, so hide the empty row instead of leaving a gap */
+.actions:empty {
+  display: none;
+}
