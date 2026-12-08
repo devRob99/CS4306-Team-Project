@@ -29,17 +29,32 @@ function toTimeString(totalMinutes) {
     return [hours, minutes, seconds].map((n) => String(n).padStart(2, "0")).join(":");
 }
 
+// Driving time in minutes for a given distance.
+// Takes: miles, settings ({ averageMph }). Returns: minutes, e.g. 5 miles at 25 mph -> 12.
+function driveMinutes(miles, settings) {
+    // time = distance / speed gives hours; x 60 converts to minutes.
+    return (miles / settings.averageMph) * 60;
+}
+
 // Works out one leg of the trip: driving from `from` to `stop`, leaving at `currentTime`.
 // Takes: from ({ latitude, longitude }, or null if there's no starting point yet),
 //          stop (internal shape { sale, open, close } with times in minutes),
-//          currentTime (minutes after midnight), settings ({ averageMph, minutesPerStop }).
+//          currentTime (minutes after midnight; for the first leg, the earliest the buyer can leave, possibly -Infinity),
+//          settings ({ averageMph, minutesPerStop }),
+//          isFirstLeg (true when this is the drive from the start to the first stop).
 // Returns: { miles, arrival, leaveAt } if you'd get there before it closes, or null if you can't make it.
-function travelTo(from, stop, currentTime, settings) {
+function travelTo(from, stop, currentTime, settings, isFirstLeg) {
     // No starting point means this is the first stop and the day begins here, so there's no driving.
     const miles = from ? distanceInMiles(from, stop.sale) : 0;
 
-    // time = distance / speed gives hours; x 60 converts to minutes.
-    const arrival = currentTime + (miles / settings.averageMph) * 60;
+    let arrival = currentTime + driveMinutes(miles, settings);
+
+    // The buyer hasn't left home yet, so they can time the first drive to arrive right when the stop opens
+    // instead of arriving early and waiting. currentTime only says "not before"; with no limit (-Infinity),
+    // this is exactly the opening time. Later legs can't do this: the buyer is already on the road.
+    if (isFirstLeg) {
+        arrival = Math.max(stop.open, arrival);
+    }
 
     // Rule: you can't arrive at or after closing. Returning null here is what prunes the search.
     if (arrival >= stop.close) {
@@ -75,12 +90,14 @@ function searchExact(stops, start, departAt, settings) {
         // Work out the leg to every unvisited stop once, so the bound and the loop below share the results.
         // legs[i] is null if stop i is already visited or can't be reached before it closes.
         // Safe to compute up front: the loop only flips visited[i] temporarily and restores it before moving on.
-        const legs = stops.map((stop, i) => (visited[i] ? null : travelTo(from, stop, time, settings)));
+        const isFirstLeg = route.length === 0;
+        const legs = stops.map((stop, i) => (visited[i] ? null : travelTo(from, stop, time, settings, isFirstLeg)));
 
         // Bound: an upper limit on how many stops any route in this branch can reach. It must never be too low,
         // or we'd prune the best route. A stop we can't reach now stays unreachable for the rest of this route:
         // time only moves forward (driving, waiting and browsing all add time), and by the triangle inequality
         // a detour through other stops is never shorter than driving straight there.
+        // The first leg's max(open, ...) doesn't break this: it can only push arrivals later, never earlier.
         // So only stops reachable right now can still be added.
         const reachableCount = legs.filter((leg) => leg !== null).length;
         const maxPossibleStops = route.length + reachableCount;
@@ -130,7 +147,7 @@ function searchNearestNeighbor(stops, start, departAt, settings) {
         for (let i = 0; i < stops.length; i++) {
             if (visited[i]) continue;
 
-            const leg = travelTo(from, stops[i], time, settings);
+            const leg = travelTo(from, stops[i], time, settings, route.length === 0);
             if (leg === null) continue; // Can't make it before closing.
 
             // Closest wins. On a tie (e.g. no start location, so every first leg is 0 miles),
@@ -160,10 +177,13 @@ function searchNearestNeighbor(stops, start, departAt, settings) {
 // Orders ONE day's yard sales to minimize total travel distance while respecting each sale's open hours.
 // Takes: stops (sale objects with latitude, longitude, start_time, end_time as "HH:MM:SS"),
 //          options { start?: { latitude, longitude }, averageMph = 25, minutesPerStop = 15, departTime?: "HH:MM:SS" }.
-// Returns: { order: [...sales in visiting order, each with arrivalTime], totalMiles, skipped: [...sales that can't fit] }.
+//          departTime means "can't leave before this time" (e.g. right now, for a route today). Leave it out for a
+//          future day: the buyer can leave whenever they like, so they arrive at the first stop as it opens.
+// Returns: { order: [...sales in visiting order, each with arrivalTime and waitMinutes], totalMiles,
+//            skipped: [...sales that can't fit], leaveBy: "HH:MM:SS" when to leave the start (null if no stops fit) }.
 export function planDayRoute(stops, options = {}) {
     if (!Array.isArray(stops) || stops.length === 0) {
-        return { order: [], totalMiles: 0, skipped: [] };
+        return { order: [], totalMiles: 0, skipped: [], leaveBy: null };
     }
 
     // ?? (not ||) so a caller can pass 0 for minutesPerStop and have it respected.
@@ -184,10 +204,9 @@ export function planDayRoute(stops, options = {}) {
         close: toMinutes(sale.end_time),
     }));
 
-    // Default departure: the earliest time any sale opens.
-    const departAt = options.departTime
-        ? toMinutes(options.departTime)
-        : Math.min(...internalStops.map((stop) => stop.open));
+    // The earliest the buyer can leave. No departTime means no limit (-Infinity), so the first leg
+    // is planned backwards from the first stop's opening time instead of forwards from a guessed start.
+    const departAt = options.departTime ? toMinutes(options.departTime) : -Infinity;
 
     // Pick the algorithm: exact when it's affordable, heuristic when it isn't
     const search = internalStops.length <= MAX_EXACT_STOPS ? searchExact :
@@ -198,16 +217,31 @@ export function planDayRoute(stops, options = {}) {
     const visitedSales = new Set(route.map((entry) => entry.stop.sale));
     const skipped = stops.filter((sale) => !visitedSales.has(sale));
 
-    // Copy each sale and add arrivalTime, so we never mutate the caller's objects (keeps the function pure).
-    const order = route.map((entry) => ({
-        ...entry.stop.sale,
-        arrivalTime: toTimeString(entry.arrival),
-    }));
+    // Copy each sale and add arrivalTime and waitMinutes, so we never mutate the caller's objects (keeps the function pure).
+    const order = route.map((entry) => {
+        const arrivalTime = toTimeString(entry.arrival);
+        // Minutes spent waiting for the sale to open, or 0 if it's already open.
+        // Measured from the arrival's whole minute, the same minute the page shows (formatTime drops seconds),
+        // so "Arrive 7:31 · opens 8:00" always says 29, never 28 or 30.
+        const shownArrival = Math.floor(toMinutes(arrivalTime));
+        const waitMinutes = entry.arrival < entry.stop.open ? Math.round(entry.stop.open - shownArrival) : 0;
+        return { ...entry.stop.sale, arrivalTime, waitMinutes };
+    });
+
+    // When to leave the start: the first arrival minus the drive to it. Without a start there's no drive,
+    // so this is just the first arrival.
+    let leaveBy = null;
+    if (route.length > 0) {
+        const first = route[0];
+        const firstMiles = start ? distanceInMiles(start, first.stop.sale) : 0;
+        leaveBy = toTimeString(first.arrival - driveMinutes(firstMiles, settings));
+    }
 
     return {
         order,
         // Round to 2 decimals so it's display-ready and free of floating-point noise like 3.0000000004.
         totalMiles: Math.round(miles * 100) / 100,
         skipped,
+        leaveBy,
     };
 }
