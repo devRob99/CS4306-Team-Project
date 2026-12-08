@@ -15,13 +15,13 @@ Login is a placeholder on purpose; auth is outside the current MVP.
 | Page | URL | Status |
 |---|---|---|
 | Home | `/` | ✅ Hero, "How it works" steps, preview of the next 3 upcoming sales |
-| Browse | `/browse` | ✅ Filter bar (search, date, tag), removable filter chips, sale cards |
+| Browse | `/browse` | ✅ Filter bar (search, date, tag), removable filter chips, sale cards, "Sort by distance from me" |
 | Sale detail | `/sales/[id]` | ✅ Where/When boxes, description, tags, items |
-| Create | `/create` | ✅ Saves to Supabase. 3 sections, live tag preview, clear errors, success box |
-| Plan your stops | `/route` | ✅ Pick upcoming sales; stops grouped by day, sorted by start time |
+| Create | `/create` | ✅ Saves to Supabase through a server action; the address is turned into coordinates when saved |
+| Plan your stops | `/route` | ✅ Pick upcoming sales; each day's stops in driving order, arrival times, wait times, "Leave by", Google Maps links |
 | Log in | `/login` | Placeholder only (on purpose) |
-| Map | — | ⏳ Waiting on backend (coordinates) |
-| Route optimization | — | ⏳ Waiting on backend (algorithm) |
+| Route optimization | — | ✅ Done by backend (`planDayRoute`), already used on `/route` |
+| Map | — | ⏳ Coordinates are ready; waiting on the team to pick a map library |
 
 ### Restyle (all 7 phases done)
 
@@ -38,6 +38,16 @@ Login is a placeholder on purpose; auth is outside the current MVP.
 - Tags are lowercased and de-duplicated when saved and when shown (fixed React's duplicate key warning)
 - The route page is "Plan your stops" and works for any day
 - Dates no longer show a day early (time zone bug), times show as "9:00 AM"
+
+### Backend work now in the app (Roberto / Juan, PRs #7–#20)
+
+- **Geocoding (#7–#11):** when a sale is created, `src/app/create/actions.js` turns the address into `latitude`/`longitude` with Geoapify. If the address can't be found, the sale is not saved and the form asks the seller to fix the address.
+- **Distance (#12):** `distanceInMiles(a, b)` in `src/lib/distance.js` gives the straight-line miles between two points.
+- **Route planner (#13, #14, #17, #20):** `planDayRoute` in `src/lib/planRoute.js` orders one day's sales to keep driving short while reaching each sale while it's open.
+  - Gives back each stop's `arrivalTime` and `waitMinutes`, the day's `totalMiles`, `leaveBy` (when to leave), and `skipped` (sales that didn't fit).
+  - For **today**, the route can't start before the moment the buyer made their picks. For a **future day**, the buyer arrives at the first stop as it opens.
+- **Google Maps links (#15, #19):** `buildDirectionsUrls(stops, start)` in `src/lib/mapsLink.js` builds "Open in Google Maps" links for a day. With the buyer's location, the first link starts there (so it works on desktop too).
+- **Shared location (#16, #18):** `LocationProvider` remembers the buyer's location for the tab, so Browse (sort by distance) and Route (start point) share it and only ask once.
 
 ---
 
@@ -56,7 +66,7 @@ Login is a placeholder on purpose; auth is outside the current MVP.
 
 ### Data
 
-- `sales`: `id`, `title`, `address`, `sale_date`, `start_time`, `end_time`, `description`, `tags` (array), plus `user_id`, `created_at`, `latitude`, `longitude` (these last ones aren't used by the frontend yet)
+- `sales`: `id`, `title`, `address`, `sale_date`, `start_time`, `end_time`, `description`, `tags` (array), plus `user_id`, `created_at`, `latitude`, `longitude`. New sales always get coordinates (Create won't save an address it can't find), but sales created before geocoding (#10) may have `null` ones, so always check before using them.
 - `sale_items`: `id`, `sale_id`, `name`
 - Form fields are camelCase (`startTime`); database columns are snake_case (`start_time`). `CreateSaleForm.js` maps between them.
 - Full schema: `supabase/schema.sql` (reference only, don't run it)
@@ -73,7 +83,12 @@ Login is a placeholder on purpose; auth is outside the current MVP.
 | One sale card (Home + Browse) | `src/components/SaleCard.js` |
 | Browse filters + card grid | `src/components/BrowseSalesList.js` |
 | Create form | `src/components/CreateSaleForm.js` |
+| Saving a new sale + geocoding (server action, backend) | `src/app/create/actions.js`, `src/lib/geocode.js` |
 | Route picker + stop list | `src/components/RoutePlanner.js` |
+| Route ordering, arrival/wait times, "Leave by" (backend) | `src/lib/planRoute.js` |
+| Google Maps directions links | `src/lib/mapsLink.js` |
+| Miles between two points | `src/lib/distance.js` |
+| Buyer's location, shared by Browse and Route (`useLocation()`) | `src/components/LocationProvider.js` |
 | Header + nav | `src/components/AppHeader.js`, `AppNav.js` |
 | Supabase clients (**don't edit**) | `src/lib/supabase/` |
 | Old HTML prototype (**don't edit**) | `html/`, `css/` |
@@ -100,30 +115,32 @@ Ordered by value for the demo. Each phase is small and can be tested on its own.
 3. `generateMetadata` on `/sales/[id]` so the tab shows the sale's title (also helps when sharing links)
 4. Login page: replace the "static prototype" wording with a friendly "Accounts are coming soon" message
 
-### Phase B: "Get directions" with the address we already have
+### Phase B: "Get directions" on the detail page
 
-**Why:** This gives buyers real directions **today**, without coordinates or a map library. It's not fake: it opens Google Maps with the sale's real address, and Google works out the route.
+**Why:** It's the most common thing a buyer wants from a sale page. The Route page part is already done by backend (#15, #19), so the hard work exists.
 
-1. Detail page: "Get directions" button → `https://www.google.com/maps/dir/?api=1&destination=<address>`
-2. Route page: "Open route in Google Maps" button that sends all picked stops, in our order, as one trip (Google's link supports up to about 9 stops)
-3. No API key, no new dependency, it's just a link
+1. ✅ Route page: "Open in Google Maps" for each day, starting at the buyer's location (done in #15, #19)
+2. Detail page: "Get directions ↗" link built with `buildDirectionsUrls([sale], location)` from `src/lib/mapsLink.js`
+3. If the sale has no coordinates, fall back to the address: `https://www.google.com/maps/dir/?api=1&destination=<address>`
+4. No API key, no new dependency, it's just a link
 
 ### Phase C: Add to route from anywhere
 
 **Why:** Right now you can only pick stops on the Route page, and refreshing the page loses your picks. Buyers find sales on Browse and detail, so that's where "Add to route" belongs.
 
-1. Save picked sale ids in the browser (`localStorage`) so picks survive a refresh and moving between pages
+1. Save picked sale ids in the browser (`localStorage`) so picks survive a refresh and moving between pages. Copy the pattern in `LocationProvider.js` (a shared provider + a `useSomething()` hook)
 2. "Add to route" / "Added ✓" button on each `SaleCard` and on the detail page
 3. Small count in the nav, e.g. "Route (3)"
 4. Route page reads the same saved picks
 
-### Phase D: Smarter stop list
+### Phase D: Make the Route page's new info clear
 
-**Why:** Sorting by start time is a good start, but it doesn't warn you about problems.
+**Why:** `planDayRoute` (#20) now gives arrival times, wait times and "Leave by", but some of it can confuse buyers. (The old ideas here, catching sales you can't reach in time, are now handled by the planner's `skipped` list.)
 
-1. Warn when a stop closes before an earlier stop opens (you can't get there in time)
-2. Warn when a picked sale is today and already over
-3. Show the total time window for each day (e.g. "8:00 AM – 2:00 PM")
+1. Better skip reasons: "Already over today" when a sale's end time has passed, instead of always "Closes before you could get there"
+2. Show when the plan was made with an "Update times" button. The plan's start time (`plannedAt` in `RoutePlanner.js`) only changes when picks change, so a tab left open shows an old "Leave by"
+3. Without a location, show "Add your location to see when to leave" where "Leave by" would be
+4. Use the same wording on every stop ("Open 8:00 AM – 2:00 PM" vs "opens 8:00 AM")
 
 ### Phase E: Better Browse
 
@@ -160,9 +177,9 @@ Bring these to the next team meeting.
 
 | Topic | Question | Why it matters |
 |---|---|---|
-| Geocoding | Should the Create form turn the address into `latitude`/`longitude` when a sale is saved (Geoapify key is already in `.env.example`)? Who owns that code, frontend or backend? | This is what unblocks the map. Without it every sale has empty coordinates. |
-| Map library | Which one? (e.g. Leaflet + OpenStreetMap is free; Geoapify has map tiles too) | Frontend can't start the map until this is picked. New dependency, so the team should agree. |
-| Route algorithm | What goes in and what comes out? (e.g. sale ids in → ordered ids + travel times out) | Frontend already has the picker and stop list. `compareStops` in `RoutePlanner.js` is marked as the spot to swap in. |
+| Map library | Which one? (e.g. Leaflet + OpenStreetMap is free; Geoapify has map tiles too) | Coordinates are ready, so this is the only thing blocking the map. New dependency, so the team should agree. |
+| Route finish time | Could `planDayRoute` also return when the day ends (e.g. "Done by 11:30 AM")? | The page can't work it out cleanly: the 15 minutes per stop is set inside `planRoute.js`. |
+| Old sales without coordinates | Should sales created before geocoding (#10) get coordinates filled in? | They go last in "Sort by distance" and show on the Route page as "Skipped: No map location for this address". |
 | Security (RLS) | Is Row Level Security on for `sales` and `sale_items`? | Right now anyone with the public key may be able to insert or delete rows. |
 | Editing/deleting sales | Do sellers need to fix or remove a sale? | Needs auth (`user_id` is already in the table) or some other way to prove ownership. |
 | Photos | Are sale photos in scope? | Would need a Supabase Storage bucket. `SaleCard` has a `LATER:` spot for a photo. |
@@ -173,18 +190,15 @@ Bring these to the next team meeting.
 
 ## 5. Blocked on backend (frontend steps, ready to go)
 
-### Map (after coordinates + library are decided)
+### Map (after the library is decided)
 
 1. Map section on Browse (or a `/map` page) as a client component
 2. One pin per sale that has coordinates; clicking a pin opens `/sales/[id]`
 3. Small map on the detail page (spot marked `LATER:`)
-4. Never invent pins for sales without coordinates
+4. On the Route page, show each day's stops as a path (spot marked `LATER:` in `RoutePlanner.js`)
+5. Never invent pins for sales without coordinates
 
-### Route optimization (after the algorithm is ready)
-
-1. Send the picked sale ids to the route function
-2. Replace `compareStops` order with the optimized order
-3. Show travel time between stops and the path on the map
+Route optimization is no longer blocked: `RoutePlanner.js` already calls `planDayRoute` (see section 1).
 
 ---
 
