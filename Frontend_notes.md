@@ -89,6 +89,9 @@ Login is a placeholder on purpose; auth is outside the current MVP.
 | Google Maps directions links | `src/lib/mapsLink.js` |
 | Miles between two points | `src/lib/distance.js` |
 | Buyer's location, shared by Browse and Route (`useLocation()`) | `src/components/LocationProvider.js` |
+| Route picks, saved in the browser and shared by every page (`useRoute()`) | `src/components/RouteProvider.js` |
+| "Add to route" button (cards + detail page) | `src/components/AddToRouteButton.js` |
+| "Get directions" button (detail page) | `src/components/DirectionsLink.js` |
 | Header + nav | `src/components/AppHeader.js`, `AppNav.js` |
 | Supabase clients (**don't edit**) | `src/lib/supabase/` |
 | Old HTML prototype (**don't edit**) | `html/`, `css/` |
@@ -124,14 +127,14 @@ Ordered by value for the demo. Each phase is small and can be tested on its own.
 3. ✅ If the sale has no coordinates, it falls back to the address: `https://www.google.com/maps/dir/?api=1&destination=<address>`
 4. No API key, no new dependency, it's just a link
 
-### Phase C: Add to route from anywhere
+### Phase C: Add to route from anywhere ✅
 
-**Why:** Right now you can only pick stops on the Route page, and refreshing the page loses your picks. Buyers find sales on Browse and detail, so that's where "Add to route" belongs.
+**Why:** You could only pick stops on the Route page, and refreshing the page lost your picks. Buyers find sales on Browse and detail, so that's where "Add to route" belongs.
 
-1. Save picked sale ids in the browser (`localStorage`) so picks survive a refresh and moving between pages. Copy the pattern in `LocationProvider.js` (a shared provider + a `useSomething()` hook)
-2. "Add to route" / "Added ✓" button on each `SaleCard` and on the detail page
-3. Small count in the nav, e.g. "Route (3)"
-4. Route page reads the same saved picks
+1. ✅ Picks are saved in the browser (`localStorage`, as `{ id, date }`) by `RouteProvider.js`, read with `useRoute()`. Days that are over are dropped on load
+2. ✅ "+ Add to route" / "✓ In your route" button (`AddToRouteButton.js`) on each `SaleCard` (Browse and Home) and on the detail page. One day per route: sales on another day show a disabled "Route is for <date>"; past sales show no button
+3. ✅ Count in the nav, e.g. "Route (3)"
+4. ✅ Route page reads the same saved picks and ignores saved ids that aren't in the loaded sales
 
 ### Phase D: Make the Route page's new info clear ✅
 

@@ -280,19 +280,22 @@ export default function RoutePlanner({ sales }) {
           </div>
         )}
 
-        {count < 2 ? (
+        {/* One stop is enough: the planner still gives "Leave by", the arrival time and a Maps link from
+            the buyer's location. This matters since "+ Add to route" on Browse often adds just one sale */}
+        {count === 0 ? (
           <div className={styles.stopsEmpty}>
-            <p className={pageStyles.stateTitle}>
-              {count === 0 ? "No stops yet" : "1 stop picked"}
-            </p>
+            <p className={pageStyles.stateTitle}>No stops yet</p>
             <p className={pageStyles.meta}>
-              Tick at least two sales to build your stop list.
+              Tick a sale to start your route, or use &quot;+ Add to route&quot; on the Browse page.
             </p>
           </div>
         ) : (
           <>
+            {/* "1 stop." on its own; "3 stops, in driving order." once there's an order to speak of */}
             <p className={styles.summary}>
-              {count} stops{days.length > 1 ? ` over ${days.length} days` : ""}, in driving order.
+              {count === 1
+                ? "1 stop."
+                : `${count} stops${days.length > 1 ? ` over ${days.length} days` : ""}, in driving order.`}
             </p>
 
             {/* Today's times are worked out from when the picks last changed. A tab left open goes stale,
