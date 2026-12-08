@@ -56,6 +56,18 @@ function getCurrentTimeString() {
   return [now.getHours(), now.getMinutes(), now.getSeconds()].map((n) => String(n).padStart(2, "0")).join(":");
 }
 
+// Why planDayRoute left a sale out of the route, in words the buyer understands.
+// Takes: the sale, whether its day is today, and the time the plan was made ("HH:MM:SS", or null).
+// Returns: the reason text shown after "Skipped <title>:".
+// A sale today that has already ended isn't a routing problem, so it gets its own message.
+// Times compare correctly as plain text ("09:30:00" < "14:00:00"). The end_time check guards against a missing time.
+function getSkipReason(sale, isToday, plannedTime) {
+  if (isToday && sale.end_time && sale.end_time <= plannedTime) {
+    return "Already over today";
+  }
+  return "Can't reach it before it closes";
+}
+
 // Shows the list of sales to pick from and the stop list built from the picked ones.
 // Takes: `sales`, the array of sale rows loaded by the Route server page.
 export default function RoutePlanner({ sales }) {
@@ -72,7 +84,7 @@ export default function RoutePlanner({ sales }) {
   const { location, status: locationStatus, requestLocation, clearLocation } = useLocation();
 
   // The ticked sales grouped by day, with each day's stops put in route order by planDayRoute.
-  // Each day: { date, order, totalMiles, directionsUrls, skipped: [{ sale, reason }] }.
+  // Each day: { date, isToday, order, totalMiles, leaveBy, directionsUrls, skipped: [{ sale, reason }] }.
   // useMemo only redoes this when the sales, the ticks or the location change. That matters because the
   // exact search can try hundreds of thousands of orderings per day.
   const days = useMemo(() => {
@@ -97,6 +109,7 @@ export default function RoutePlanner({ sales }) {
 
       return {
         date: day.date,
+        isToday,
         order: plan.order,
         totalMiles: plan.totalMiles,
         leaveBy: plan.leaveBy,
@@ -106,7 +119,7 @@ export default function RoutePlanner({ sales }) {
         directionsUrls: buildDirectionsUrls(plan.order, location),
         // Every ticked sale lands either in the route or here, so nothing disappears silently
         skipped: [
-          ...plan.skipped.map((sale) => ({ sale, reason: "Closes before you could get there" })),
+          ...plan.skipped.map((sale) => ({ sale, reason: getSkipReason(sale, isToday, plannedAt?.time) })),
           ...unmappable.map((sale) => ({ sale, reason: "No map location for this address" })),
         ],
       };
@@ -134,6 +147,10 @@ export default function RoutePlanner({ sales }) {
   }
 
   const count = selectedIds.length;
+
+  // True when one of the routes is for today. Only today's times depend on the clock (via plannedAt),
+  // so only then is the "Times planned at … · Update times" line useful.
+  const hasTodayRoute = days.some((day) => day.isToday);
 
   // A route covers one day, so after the first tick the picker only offers sales on that same date.
   // Every ticked sale shares that date, so the first one is enough. null means nothing is ticked yet.
@@ -260,6 +277,17 @@ export default function RoutePlanner({ sales }) {
               {count} stops{days.length > 1 ? ` over ${days.length} days` : ""}, in driving order.
             </p>
 
+            {/* Today's times are worked out from when the picks last changed. A tab left open goes stale,
+                so the button re-plans from right now (same markPlannedNow used by every tick) */}
+            {hasTodayRoute && plannedAt ? (
+              <p className={styles.meta}>
+                Times planned at {formatTime(plannedAt.time)} ·{" "}
+                <button className={styles.clearAll} type="button" onClick={markPlannedNow}>
+                  Update times
+                </button>
+              </p>
+            ) : null}
+
             {/* LATER: show these stops as a path on a map */}
             {days.map((day) => (
               <div className={styles.day} key={day.date}>
@@ -270,6 +298,10 @@ export default function RoutePlanner({ sales }) {
                 {/* Only with a start location: without one there's no drive to the first stop to plan for */}
                 {location && day.leaveBy ? (
                   <p className={styles.meta}>Leave by {formatTime(day.leaveBy)}</p>
+                ) : null}
+                {/* Without a location, say how to get "Leave by" instead of leaving a silent gap */}
+                {!location && day.order.length > 0 ? (
+                  <p className={styles.meta}>Add your current location above to see when to leave.</p>
                 ) : null}
 
                 {/* Skip the list when every stop that day was skipped, so there's no empty <ol> */}
@@ -283,11 +315,11 @@ export default function RoutePlanner({ sales }) {
                           <Link className={styles.stopTitle} href={`/sales/${sale.id}`}>
                             {sale.title}
                           </Link>
-                          {/* Arriving before opening is fine: the route waits until it opens, and says how long */}
+                          {/* Same wording on every stop so the list is easy to scan. Arriving before opening is
+                              fine: the route waits until it opens, and the wait is added on the end */}
                           <span className={styles.meta}>
-                            {sale.waitMinutes > 0
-                              ? `Arrive ${formatTime(sale.arrivalTime)} · opens ${formatTime(sale.start_time)} (${sale.waitMinutes} min wait)`
-                              : `Arrive ${formatTime(sale.arrivalTime)} · Open ${formatTimeRange(sale.start_time, sale.end_time)}`}
+                            Arrive {formatTime(sale.arrivalTime)} · Open {formatTimeRange(sale.start_time, sale.end_time)}
+                            {sale.waitMinutes > 0 ? ` · ${sale.waitMinutes} min wait` : ""}
                           </span>
                           <span className={styles.meta}>{sale.address}</span>
                         </div>
