@@ -9,7 +9,7 @@ import Link from "next/link";
 import pageStyles from "@/styles/page.module.css";
 import buttonStyles from "@/styles/buttons.module.css";
 import styles from "./RoutePlanner.module.css";
-import { formatShortDate, formatTime, formatTimeRange, getDateBadge } from "@/lib/formatSale";
+import { formatShortDate, formatTime, formatTimeRange, getDateBadge, getTodayString } from "@/lib/formatSale";
 import { planDayRoute } from "@/lib/planRoute";
 import { buildDirectionsUrls } from "@/lib/mapsLink";
 import { useLocation } from "./LocationProvider";
@@ -49,11 +49,23 @@ function hasCoordinates(sale) {
   return sale.latitude != null && sale.longitude != null;
 }
 
+// The current time in the "HH:MM:SS" format planDayRoute uses, e.g. "14:05:09".
+// Takes nothing. Returns: the time on this device's clock.
+function getCurrentTimeString() {
+  const now = new Date();
+  return [now.getHours(), now.getMinutes(), now.getSeconds()].map((n) => String(n).padStart(2, "0")).join(":");
+}
+
 // Shows the list of sales to pick from and the stop list built from the picked ones.
 // Takes: `sales`, the array of sale rows loaded by the Route server page.
 export default function RoutePlanner({ sales }) {
   // The ids of the sales the buyer has ticked, in the order they ticked them
   const [selectedIds, setSelectedIds] = useState([]);
+
+  // When the picks last changed: { date: "YYYY-MM-DD", time: "HH:MM:SS" }, or null before the first pick.
+  // A route for today can't start before this moment. Kept in state (not read during render) so the plan
+  // only changes when the buyer changes their picks, not on every re-render.
+  const [plannedAt, setPlannedAt] = useState(null);
 
   // The buyer's location, shared with the Browse page through LocationProvider.
   // `location` is { latitude, longitude } or null. When set, every day's route starts from it.
@@ -73,13 +85,21 @@ export default function RoutePlanner({ sales }) {
       const unmappable = day.stops.filter((sale) => !hasCoordinates(sale));
 
       // With a location, each day starts there, so the drive to the first stop counts in the miles and times.
-      // Without one (start is null), the day begins at the first stop, when the earliest sale opens
-      const plan = planDayRoute(mappable, { start: location });
+      // Without one (start is null), the day begins at the first stop.
+      // Today the buyer can't leave before the moment they made the plan, so pass that time.
+      // A future day has no such limit: a bare time like "14:05:09" has no date, so on Saturday it would wrongly
+      // mean "not before 2:05 PM" and skip morning sales. Leaving it out lets the buyer arrive as the first stop opens.
+      const isToday = plannedAt !== null && day.date === plannedAt.date;
+      const plan = planDayRoute(mappable, {
+        start: location,
+        departTime: isToday ? plannedAt.time : undefined,
+      });
 
       return {
         date: day.date,
         order: plan.order,
         totalMiles: plan.totalMiles,
+        leaveBy: plan.leaveBy,
         // Google Maps driving links through the stops in our order. More than one if the day is too long for one link.
         // The first link starts at `location`, like the plan, so desktop browsers don't leave the start blank.
         // Without a location (null), no origin is set and Google picks the start
@@ -91,7 +111,12 @@ export default function RoutePlanner({ sales }) {
         ],
       };
     });
-  }, [sales, selectedIds, location]);
+  }, [sales, selectedIds, location, plannedAt]);
+
+  // Records "now" as the moment the picks changed. Called by every change to the picks.
+  function markPlannedNow() {
+    setPlannedAt({ date: getTodayString(), time: getCurrentTimeString() });
+  }
 
   // Ticks a sale if it isn't picked yet, or unticks it if it is.
   // Takes: the sale's id. Used by the checkboxes and the × buttons in the stop list.
@@ -99,6 +124,13 @@ export default function RoutePlanner({ sales }) {
     setSelectedIds((current) =>
       current.includes(id) ? current.filter((value) => value !== id) : [...current, id]
     );
+    markPlannedNow();
+  }
+
+  // Unticks every sale. Used by the Clear all button.
+  function clearAll() {
+    setSelectedIds([]);
+    markPlannedNow();
   }
 
   const count = selectedIds.length;
@@ -174,7 +206,7 @@ export default function RoutePlanner({ sales }) {
         <div className={styles.stopsHeader}>
           <h2 className={pageStyles.heading} id="stops-heading">Your stops</h2>
           {count > 0 ? (
-            <button className={styles.clearAll} type="button" onClick={() => setSelectedIds([])}>
+            <button className={styles.clearAll} type="button" onClick={clearAll}>
               Clear all
             </button>
           ) : null}
@@ -235,6 +267,10 @@ export default function RoutePlanner({ sales }) {
                 <h3 className={styles.dayHeading}>
                   {formatShortDate(day.date)} · {day.totalMiles.toFixed(1)} mi
                 </h3>
+                {/* Only with a start location: without one there's no drive to the first stop to plan for */}
+                {location && day.leaveBy ? (
+                  <p className={styles.meta}>Leave by {formatTime(day.leaveBy)}</p>
+                ) : null}
 
                 {/* Skip the list when every stop that day was skipped, so there's no empty <ol> */}
                 {day.order.length > 0 ? (
@@ -247,9 +283,11 @@ export default function RoutePlanner({ sales }) {
                           <Link className={styles.stopTitle} href={`/sales/${sale.id}`}>
                             {sale.title}
                           </Link>
-                          {/* Arriving before opening is fine: the route waits until it opens */}
+                          {/* Arriving before opening is fine: the route waits until it opens, and says how long */}
                           <span className={styles.meta}>
-                            Arrive {formatTime(sale.arrivalTime)} · Open {formatTimeRange(sale.start_time, sale.end_time)}
+                            {sale.waitMinutes > 0
+                              ? `Arrive ${formatTime(sale.arrivalTime)} · opens ${formatTime(sale.start_time)} (${sale.waitMinutes} min wait)`
+                              : `Arrive ${formatTime(sale.arrivalTime)} · Open ${formatTimeRange(sale.start_time, sale.end_time)}`}
                           </span>
                           <span className={styles.meta}>{sale.address}</span>
                         </div>
